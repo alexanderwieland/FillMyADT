@@ -1,3 +1,6 @@
+using FillMyADT.Helper;
+using FillMyADT.Services;
+
 namespace FillMyADT.Models;
 
 /// <summary>
@@ -21,32 +24,18 @@ public record TimeSlot
     public required TimeOnly EndTime { get; init; }
 
     /// <summary>
-    /// Ticket number(s) extracted from the event (if available) including #
+    /// Ticket numbers without '#'
     /// </summary>
-    public string? TicketNr
+    public IReadOnlyList<string> Tickets
     {
         get;
-        init
-        {
-            if (string.IsNullOrEmpty(value))
-            {
-                field = value;
-                return;
-            }
+        init => field = TicketParser.Normalize(value);
+    } = [];
 
-            if (!value.Contains(','))
-            {
-                field = value.StartsWith('#') ? value : $"#{value}";
-                return;
-            }
-
-            field = string.Join(", ", value
-                .Split(',')
-                .Select(t => t.Trim())
-                .Where(t => !string.IsNullOrEmpty(t))
-                .Select(t => t.StartsWith('#') ? t : $"#{t}"));
-        }
-    }
+    /// <summary>
+    /// Tickets for display and export, e.g. "#37259" or "#37259, #42808"; null without tickets
+    /// </summary>
+    public string? TicketNr => TicketParser.Format(Tickets);
 
     /// <summary>
     /// Description/text for the time slot
@@ -59,14 +48,24 @@ public record TimeSlot
     public Location Location { get; set; } = Location.WV;
 
     /// <summary>
-    /// Additional metadata from the source event
+    /// Git repository of the work (work slots only)
     /// </summary>
-    public Dictionary<string, string>? Metadata { get; init; }
+    public string? Repository { get; init; }
 
     /// <summary>
-    /// Source of the time slot (e.g., "Git", "Outlook", "Edge Browser", "Windows")
+    /// Git branch of the work (work slots only)
     /// </summary>
-    public string? Source { get; init; }
+    public string? Branch { get; init; }
+
+    /// <summary>
+    /// Informational details of the source event (URLs, page titles, Teams link, ...), for display and keyword search only
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Details { get; init; } = EventDetails.None;
+
+    /// <summary>
+    /// Source of the time slot, derived from the category (e.g. "Git", "Outlook", "Edge Browser", "Windows")
+    /// </summary>
+    public string Source => Category.GetSourceName();
 
     /// <summary>
     /// Category of the time slot

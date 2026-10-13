@@ -1,0 +1,45 @@
+@* Loading spinner, empty message or the list itself *@
+@if (IsLoading)
+{
+    <div class="loading-container">
+        <div class="spinner"></div>
+        <p>Loading @What...</p>
+    </div>
+}
+else if (IsEmpty)
+{
+    <div class="no-events">
+        <p>@EmptyText</p>
+        @EmptyContent
+    </div>
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter]
+    public bool IsLoading { get; set; }
+
+    [Parameter]
+    public bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// What is loaded, e.g. "time slots"
+    /// </summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string EmptyText { get; set; } = "";
+
+    /// <summary>
+    /// Additional content below the empty text
+    /// </summary>
+    [Parameter]
+    public RenderFragment? EmptyContent { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

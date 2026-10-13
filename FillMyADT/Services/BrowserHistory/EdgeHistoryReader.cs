@@ -24,25 +24,55 @@ internal class EdgeHistoryReader
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profilePath);
+        return await WithDatabaseCopyAsync(profilePath,
+            dbPath => ReadFromDatabaseAsync(dbPath, startDate, endDate, maxVisits, cancellationToken), cancellationToken) ?? [];
+    }
 
+    /// <summary>
+    /// URL and current page title of all known Redmine issue and TFS pages, most recently visited first
+    /// </summary>
+    public static async Task<List<(string Url, string Title)>> ReadTicketPagesAsync(string profilePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profilePath);
+        return await WithDatabaseCopyAsync(profilePath, async dbPath =>
+        {
+            await using var connection = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly;Pooling=False");
+            await connection.OpenAsync(cancellationToken);
+
+            await using var command = new SqliteCommand(
+                "SELECT url, title FROM urls WHERE (url LIKE @Redmine OR url LIKE @Tfs) AND title <> '' ORDER BY last_visit_time DESC",
+                connection);
+            command.Parameters.AddWithValue("@Redmine", $"%{TicketSites.Redmine}/issues/%");
+            command.Parameters.AddWithValue("@Tfs", $"%{TicketSites.Tfs}/%");
+
+            var pages = new List<(string Url, string Title)>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                pages.Add((reader.GetString(0), reader.GetString(1)));
+            return pages;
+        }, cancellationToken) ?? [];
+    }
+
+    /// <summary>
+    /// Run <paramref name="read"/> on a temporary copy of the history database (Edge keeps the original locked).
+    /// Returns default if the database doesn't exist.
+    /// </summary>
+    private static async Task<T?> WithDatabaseCopyAsync<T>(string profilePath, Func<string, Task<T>> read, CancellationToken cancellationToken)
+    {
         var historyDbPath = Path.Combine(profilePath, "History");
-        
         if (!File.Exists(historyDbPath))
         {
             Log.Warning("Edge history database not found at {Path}", historyDbPath);
-            return [];
+            return default;
         }
 
-        // Copy database to temp file to avoid locking issues
         var tempDbPath = await CopyDatabaseToTempAsync(historyDbPath, cancellationToken);
-
         try
         {
-            return await ReadFromDatabaseAsync(tempDbPath, startDate, endDate, maxVisits, cancellationToken);
+            return await read(tempDbPath);
         }
         finally
         {
-            // Clean up temp file with retry logic
             await CleanupTempFileAsync(tempDbPath);
         }
     }
@@ -51,11 +81,20 @@ internal class EdgeHistoryReader
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"edge_history_{Guid.NewGuid():N}.db");
         
-        await using var sourceStream = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        await using var destStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        
-        await sourceStream.CopyToAsync(destStream, cancellationToken);
-        
+        try
+        {
+            await using var sourceStream = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            await using var destStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
+
+            await sourceStream.CopyToAsync(destStream, cancellationToken);
+        }
+        catch
+        {
+            // Don't leave a partial copy behind in %TEMP%
+            await CleanupTempFileAsync(tempPath);
+            throw;
+        }
+
         Log.Debug("Copied Edge history database to temp file: {TempPath}", tempPath);
         return tempPath;
     }

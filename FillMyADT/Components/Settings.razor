@@ -8,7 +8,10 @@
         <h1>Settings</h1>
         <a class="btn" href="/">&larr; Back</a>
     </div>
-    <p class="settings-path">Stored in <code>@ConfigService.ConfigFilePath</code></p>
+    <p class="settings-path">
+        Stored in <code>@ConfigService.ConfigFilePath</code>
+        <button class="btn" @onclick="OpenLogsFolder">📂 Open logs folder</button>
+    </p>
 
     @if (!string.IsNullOrEmpty(statusMessage))
     {
@@ -130,6 +133,20 @@
         Edit(ConfigurationService.CreateDefaultConfiguration());
         statusIsError = false;
         statusMessage = "Defaults loaded. Click Save to apply.";
+    }
+
+    private void OpenLogsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(App.LogDirectory);
+            System.Diagnostics.Process.Start("explorer.exe", App.LogDirectory);
+        }
+        catch (Exception ex)
+        {
+            statusIsError = true;
+            statusMessage = $"Could not open logs folder: {ex.Message}";
+        }
     }
 
     private static List<string> SplitLines(string value) =>

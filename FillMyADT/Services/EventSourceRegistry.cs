@@ -1,4 +1,5 @@
 using FillMyADT.Models;
+using FillMyADT.Models.Configuration;
 using FillMyADT.Services.EventSources;
 using Serilog;
 
@@ -37,11 +38,12 @@ public class EventSourceRegistry
     private static Snapshot Build(AppConfiguration config)
     {
         var git = new GitEventSource(config.Git);
+        // Priority order for events with equal timestamps: Windows → Outlook → Git → Edge
         IEventSource[] sources =
         [
             new WindowsEventSource(config.Windows),
-            git,
             new OutlookEventSource(config.Outlook, config),
+            git,
             new EdgeEventSource(config.Edge)
         ];
         return new Snapshot(sources, git);

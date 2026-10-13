@@ -21,19 +21,19 @@ public record AdtExportEntry
     public required DateTime Datum { get; init; }
 
     /// <summary>
-    /// Beginn - Start time (HH:mm)
+    /// Beginn - Start time
     /// </summary>
-    public required string Beginn { get; init; }
+    public TimeOnly Beginn => TimeSlot.StartTime;
 
     /// <summary>
-    /// Ende - End time (HH:mm)
+    /// Ende - End time
     /// </summary>
-    public required string Ende { get; init; }
+    public TimeOnly Ende => TimeSlot.EndTime;
 
     /// <summary>
     /// Dauer - Duration in hours (decimal)
     /// </summary>
-    public required double Dauer { get; init; }
+    public double Dauer => TimeSlot.Duration.TotalHours;
 
     /// <summary>
     /// Ort - Location code
@@ -49,6 +49,11 @@ public record AdtExportEntry
     /// Projekt - Project code
     /// </summary>
     public required string Projekt { get; init; }
+
+    /// <summary>
+    /// The ticket if the project is a ticket number ("#12345"), else empty
+    /// </summary>
+    public IReadOnlyList<string> ProjektTickets => Projekt.StartsWith('#') ? [Projekt[1..]] : [];
 
     /// <summary>
     /// Dokumentation - Documentation text

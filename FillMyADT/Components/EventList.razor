@@ -1,18 +1,5 @@
-﻿@if (IsLoading)
-{
-    <div class="loading-container">
-        <div class="spinner"></div>
-        <p>Loading events...</p>
-    </div>
-}
-else if (Events == null || !Events.Any())
-{
-    <div class="no-events">
-        <p>No events found for the selected date.</p>
-    </div>
-}
-else
-{
+@using FillMyADT.Services.EventSources
+<ListState IsLoading="IsLoading" IsEmpty="Events.Count == 0" What="events" EmptyText="No events found for the selected date.">
     <div class="event-list">
         <h3>Events Timeline (@Events.Count events)</h3>
 
@@ -30,20 +17,20 @@ else
                     <div class="event-details">
                         <div class="event-type">@evt.EventType</div>
                         <div class="event-description">@evt.Description</div>
-                        @if (evt.Metadata != null && evt.Metadata.Any())
+                        @if (evt.Tickets.Count > 0 || evt.Branch != null || evt.Repository != null)
                         {
                             <div class="event-metadata">
-                                @if (evt.Metadata.TryGetValue("TicketNumber", out var ticket))
+                                @if (evt.Tickets.Count > 0)
                                 {
-                                    <span class="metadata-item ticket-number">#@ticket</span>
+                                    <span class="metadata-item ticket-number"><TicketLinks Tickets="@evt.Tickets" /></span>
                                 }
-                                @if (evt.Metadata.TryGetValue("Branch", out var branch))
+                                @if (evt.Branch != null)
                                 {
-                                    <span class="metadata-item branch-name">@branch</span>
+                                    <span class="metadata-item branch-name">@evt.Branch</span>
                                 }
-                                @if (evt.Metadata.TryGetValue("Repository", out var repo))
+                                @if (evt.Repository != null)
                                 {
-                                    <span class="metadata-item repo-name">@repo</span>
+                                    <span class="metadata-item repo-name">@evt.Repository</span>
                                 }
                             </div>
                         }
@@ -52,11 +39,11 @@ else
             }
         </div>
     </div>
-}
+</ListState>
 
 @code {
     [Parameter]
-    public IReadOnlyList<Event>? Events { get; set; }
+    public IReadOnlyList<Event> Events { get; set; } = [];
 
     [Parameter]
     public bool IsLoading { get; set; }
@@ -64,87 +51,52 @@ else
     private static string GetEventClass(EventType eventType) =>
         eventType switch
         {
-            // Windows power events
             EventType.Boot => "event-boot",
             EventType.Shutdown => "event-shutdown",
-
-            // Git events
             EventType.Commit => "event-commit",
             EventType.BranchSwitch => "event-branch",
-
-            // Review as part of work
-            EventType.ReviewStart => "event-review",
-            EventType.ReviewEnd => "event-review",
-
-            // Meetings
-            EventType.CalendarMeetingStart => "event-meeting",
-            EventType.CalendarMeetingEnd => "event-meeting",
-
-            // Tickets
-            EventType.TicketStart => "event-ticket",
-            EventType.TicketEnd => "event-ticket",
-
-            // Break
-            EventType.LunchBreakStart => "event-break",
-            EventType.LunchBreakEnd => "event-break",
-
-            // Whole day specials
+            EventType.ReviewStart or EventType.ReviewEnd => "event-review",
+            EventType.CalendarMeetingStart or EventType.CalendarMeetingEnd => "event-meeting",
+            EventType.TicketStart or EventType.TicketEnd or EventType.TicketCreationStart or EventType.TicketCreationEnd => "event-ticket",
+            EventType.LunchBreakStart or EventType.LunchBreakEnd => "event-break",
             EventType.SpecialWholeDayHoliday => "event-holiday",
             EventType.SpecialWholeDayZeitausgleich => "event-zeitausgleich",
             EventType.SpecialWholeDayHomeoffice => "event-homeoffice",
-
             _ => "event-other"
         };
 
 
-    private static (string CssClass, string Badge) GetSourcePresentation(string source)
+    /// <summary>
+    /// Git events are named "Git History - {repository}" and show the repository as badge
+    /// </summary>
+    private static (string CssClass, string Badge) GetSourcePresentation(string source) => source switch
     {
-        if (source.Contains("Git History", StringComparison.OrdinalIgnoreCase))
-        {
-            var parts = source.Split(" - ", 2);
-            return ("source-git", parts.Length > 1 ? parts[1] : "Git");
-        }
-
-        return source.Contains("Windows", StringComparison.OrdinalIgnoreCase)
-            ? ("source-windows", "Windows")
-            : ("source-other", source);
-    }
+        _ when source.StartsWith(GitEventSource.SourceName) => ("source-git", source.Split(" - ", 2) is [_, var repo] ? repo : "Git"),
+        WindowsEventSource.SourceName => ("source-windows", "Windows"),
+        _ => ("source-other", source)
+    };
 }
 
 <style>
-    .event-list {
-        margin-top: 10px;
-    }
+    .event-list { margin-top: 10px; }
+    .event-list h3 { margin: 0 0 10px 0; font-size: 1.2rem; }
+    .events { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 
-    .event-list h3 {
-        margin: 0 0 10px 0;
-        font-size: 1.2rem;
-    }
-
-    .events {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin-top: 8px;
-    }
-
+    /* Compact single-line rows */
     .event-item {
         display: flex;
-        gap: 10px;
-        padding: 8px 10px;
+        align-items: center;
+        gap: 8px;
+        padding: 3px 8px;
+        margin-bottom: 2px;
+        min-height: 0;
         background-color: white;
         border-left: 3px solid #6c757d;
         border-radius: 3px;
         box-shadow: 0 1px 2px rgba(0,0,0,0.08);
     }
 
-    .event-time {
-        font-weight: bold;
-        color: #495057;
-        min-width: 70px;
-        font-family: 'Consolas', monospace;
-        font-size: 12px;
-    }
+    .event-time { font-weight: bold; color: #495057; min-width: 70px; font-family: 'Consolas', monospace; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
 
     .event-source-badge {
         font-size: 10px;
@@ -154,91 +106,23 @@ else
         text-transform: uppercase;
         letter-spacing: 0.3px;
         white-space: nowrap;
+        flex-shrink: 0;
         align-self: flex-start;
-    }
-
-    .source-git .event-source-badge {
-        background-color: #28a745;
         color: white;
-    }
-
-    .source-windows .event-source-badge {
-        background-color: #0078d4;
-        color: white;
-    }
-
-    .source-other .event-source-badge {
         background-color: #6c757d;
-        color: white;
     }
+    .source-git .event-source-badge { background-color: #28a745; }
+    .source-windows .event-source-badge { background-color: #0078d4; }
+    .source-git { border-left-color: #28a745; background-color: #f8fff9; }
+    .source-windows { border-left-color: #0078d4; background-color: #f0f8ff; }
 
-    .source-git {
-        border-left-color: #28a745;
-        background-color: #f8fff9;
-    }
+    .event-details { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
+    .event-type { font-weight: 600; color: #212529; margin: 0; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
+    .event-description { color: #6c757d; font-size: 12px; margin: 0; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+    .event-metadata { display: flex; flex-wrap: nowrap; gap: 4px; font-size: 11px; margin: 0; flex-shrink: 0; }
 
-    .source-windows {
-        border-left-color: #0078d4;
-        background-color: #f0f8ff;
-    }
-
-    .event-details {
-        flex: 1;
-    }
-
-    .event-type {
-        font-weight: 600;
-        color: #212529;
-        margin-bottom: 2px;
-        font-size: 13px;
-    }
-
-    .event-description {
-        color: #6c757d;
-        font-size: 12px;
-        margin-bottom: 4px;
-        line-height: 1.3;
-    }
-
-    .event-metadata {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        font-size: 11px;
-    }
-
-    .metadata-item {
-        background-color: #e9ecef;
-        padding: 2px 6px;
-        border-radius: 2px;
-        color: #495057;
-    }
-
-    .metadata-item.ticket-number {
-        background-color: #ffc107;
-        color: #000;
-        font-weight: 600;
-        font-size: 11px;
-    }
-
-    .metadata-item.branch-name {
-        background-color: #17a2b8;
-        color: white;
-        font-weight: 500;
-    }
-
-    .metadata-item.repo-name {
-        background-color: #6c757d;
-        color: white;
-        font-weight: 500;
-    }
-
-	/* Compact single-line rows */
-	.event-item { display: flex; align-items: center; gap: 8px; padding: 3px 8px; margin-bottom: 2px; min-height: 0; }
-	.event-time, .event-source-badge { white-space: nowrap; flex-shrink: 0; }
-	.event-details { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
-	.event-type { white-space: nowrap; flex-shrink: 0; margin: 0; }
-	.event-description { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; margin: 0; }
-	.event-metadata { display: flex; flex-wrap: nowrap; gap: 4px; margin: 0; flex-shrink: 0; }
-	.metadata-item { padding: 1px 6px; font-size: 0.75em; white-space: nowrap; }
+    .metadata-item { background-color: #e9ecef; padding: 1px 6px; border-radius: 2px; color: #495057; font-size: 0.75em; white-space: nowrap; }
+    .metadata-item.ticket-number { background-color: #ffc107; color: #000; font-weight: 600; font-size: 11px; }
+    .metadata-item.branch-name { background-color: #17a2b8; color: white; font-weight: 500; }
+    .metadata-item.repo-name { background-color: #6c757d; color: white; font-weight: 500; }
 </style>

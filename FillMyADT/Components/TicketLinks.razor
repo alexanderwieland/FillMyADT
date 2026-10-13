@@ -1,0 +1,18 @@
+@using FillMyADT.Services.BrowserHistory
+@inject TicketTitleService TicketTitles
+
+@* Ticket numbers as links to their Redmine page; the title is shown on hover *@
+@for (var i = 0; i < Tickets.Count; i++)
+{
+    var ticket = Tickets[i];
+    @(i > 0 ? ", " : null)<a class="ticket-link" href="@TicketParser.RedmineIssueUrl(ticket)"
+       title="@(TicketTitles.GetTitle(ticket) is { } title ? $"#{ticket}: {title}" : $"Open #{ticket} in Redmine")">#@ticket</a>
+}
+
+@code {
+    /// <summary>
+    /// Ticket numbers without '#'
+    /// </summary>
+    [Parameter]
+    public IReadOnlyList<string> Tickets { get; set; } = [];
+}

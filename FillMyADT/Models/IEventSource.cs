@@ -11,6 +11,11 @@ public interface IEventSource
     string Name { get; }
 
     /// <summary>
+    /// Path of the icon shown for this source (relative to wwwroot)
+    /// </summary>
+    string Icon { get; }
+
+    /// <summary>
     /// Retrieve events for the specified date range
     /// </summary>
     /// <param name="startDate">Start date (inclusive)</param>

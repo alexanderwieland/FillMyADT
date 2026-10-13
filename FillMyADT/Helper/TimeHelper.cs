@@ -1,4 +1,4 @@
-namespace FillMyADT.Services;
+namespace FillMyADT.Helper;
 
 /// <summary>
 /// Shared time rounding and duration formatting helpers.

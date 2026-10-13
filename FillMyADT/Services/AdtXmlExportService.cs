@@ -1,6 +1,10 @@
-﻿using FillMyADT.Models;
+using FillMyADT.Models;
+using FillMyADT.Models.Configuration;
+using FillMyADT.Services.BrowserHistory;
 using Serilog;
+using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace FillMyADT.Services;
@@ -13,269 +17,216 @@ public class AdtXmlExportService
     private static readonly ILogger Log = Serilog.Log.ForContext<AdtXmlExportService>();
 
     private readonly ConfigurationService _configurationService;
+    private readonly TicketTitleService? _ticketTitles;
 
     private AppConfiguration _appConfig => _configurationService.Current;
 
-    public AdtXmlExportService(ConfigurationService configurationService)
+    public AdtXmlExportService(ConfigurationService configurationService, TicketTitleService? ticketTitles = null)
     {
         ArgumentNullException.ThrowIfNull(configurationService);
         _configurationService = configurationService;
+        _ticketTitles = ticketTitles;
     }
 
     /// <summary>
-    /// Get export preview without writing to file
+    /// Get export preview without writing to file (breaks are skipped)
     /// </summary>
     public IReadOnlyList<AdtExportEntry> GetExportPreview(IReadOnlyList<TimeSlot> timeSlots, DateTime date)
     {
         ArgumentNullException.ThrowIfNull(timeSlots);
 
-        var exportEntries = new List<AdtExportEntry>();
-
-        foreach (var slot in timeSlots)
-        {
-            if (slot.Category == TimeSlotCategory.Break)
-                continue; // Skip breaks
-
-            var entry = CreateExportEntry(slot, date);
-            exportEntries.Add(entry);
-        }
-
-        return exportEntries;
+        var resolvedBetriebeByTicket = ResolveBetriebeByTicket(timeSlots);
+        return timeSlots
+            .Where(slot => slot.Category != TimeSlotCategory.Break)
+            .Select(slot => new AdtExportEntry
+            {
+                TimeSlot = slot,
+                BA = _appConfig.Initials,
+                Datum = date,
+                Ort = GetOrt(slot),
+                Betrieb = GetBetrieb(slot, resolvedBetriebeByTicket),
+                Projekt = GetProjekt(slot),
+                Dokumentation = GetDokumentation(slot),
+                Bereich = "DEV"
+            })
+            .ToList();
     }
 
     /// <summary>
-    /// Export time slots to ADT XML format
+    /// Export time slots to ADT XML format, e.g. %LocalAppData%\ADT08\data\doku_apw_27_03_2026.xml
     /// </summary>
     public async Task<string> ExportToXmlAsync(IReadOnlyList<TimeSlot> timeSlots, DateTime date, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(timeSlots);
 
-        var exportDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ADT08",
-            "data"
-        );
+        var exportDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ADT08", "data");
+        Directory.CreateDirectory(exportDirectory);
+        var filePath = Path.Combine(exportDirectory, $"doku_{_appConfig.Initials}_{date:dd_MM_yyyy}.xml");
 
-        // Ensure export directory exists
-        if (!Directory.Exists(exportDirectory))
-        {
-            Directory.CreateDirectory(exportDirectory);
-            Log.Information("Created ADT export directory: {Directory}", exportDirectory);
-        }
-
-        // Generate filename: doku_apw_27_03_2026.xml
-        var filename = $"doku_{_appConfig.Initials}_{date:dd_MM_yyyy}.xml";
-        var filePath = Path.Combine(exportDirectory, filename);
-
-        // Create XML document
         var xml = CreateAdtXml(timeSlots, date);
 
-        // Save to file
-        await File.WriteAllTextAsync(filePath, xml.ToString(), cancellationToken);
+        // Save to file (XDocument.ToString() would drop the XML declaration)
+        await using (var stream = File.Create(filePath))
+        {
+            await xml.SaveAsync(stream, SaveOptions.None, cancellationToken);
+        }
 
-        Log.Information("Exported {Count} time slots to ADT XML: {FilePath}", timeSlots.Count, filePath);
-
+        Log.Information("Exported {Count} entries to ADT XML: {FilePath}", xml.Root!.Elements().Count(), filePath);
         return filePath;
     }
 
     /// <summary>
-    /// Create ADT XML document from time slots
+    /// Create ADT XML document from time slots (breaks are skipped)
     /// </summary>
-    private XDocument CreateAdtXml(IReadOnlyList<TimeSlot> timeSlots, DateTime date)
+    public XDocument CreateAdtXml(IReadOnlyList<TimeSlot> timeSlots, DateTime date)
     {
+        ArgumentNullException.ThrowIfNull(timeSlots);
+
         return new XDocument(
             new XDeclaration("1.0", "utf-8", "yes"),
-            new XElement("NewDataSet", GetExportPreview(timeSlots, date).Select(CreateAdoffenElement))
-        );
+            new XElement("NewDataSet", GetExportPreview(timeSlots, date).Select(CreateAdoffenElement)));
     }
 
-    /// <summary>
-    /// Create export entry from time slot
-    /// </summary>
-    private AdtExportEntry CreateExportEntry(TimeSlot slot, DateTime date)
-    {
-        var durationHours = slot.Duration.TotalHours;
-
-        return new AdtExportEntry
-        {
-            TimeSlot = slot,
-            BA = _appConfig.Initials,
-            Datum = date,
-            Beginn = slot.StartTime.ToString("HH:mm"),
-            Ende = slot.EndTime.ToString("HH:mm"),
-            Dauer = durationHours,
-            Ort = GetOrt(slot),
-            Betrieb = GetBetrieb(slot),
-            Projekt = GetProjekt(slot),
-            Dokumentation = GetDokumentation(slot),
-            Bereich = "DEV"
-        };
-    }
-
-    /// <summary>
-    /// Create ADoffen element for a single export entry
-    /// </summary>
     private static XElement CreateAdoffenElement(AdtExportEntry entry)
     {
-        var duration = entry.Dauer.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        var duration = entry.Dauer.ToString("F2", CultureInfo.InvariantCulture);
 
         return new XElement("ADoffen",
             new XElement("BA", entry.BA),
             new XElement("Datum", entry.Datum.ToString("yyyy-MM-ddTHH:mm:sszzz")),
-            new XElement("Beginn", entry.Beginn),
-            new XElement("Ende", entry.Ende),
+            new XElement("Beginn", entry.Beginn.ToString("HH:mm")),
+            new XElement("Ende", entry.Ende.ToString("HH:mm")),
             new XElement("Dauer", duration),
             new XElement("DauerWV", duration),
             new XElement("Ort", entry.Ort),
             new XElement("Betrieb", entry.Betrieb),
             new XElement("Projekt", entry.Projekt),
             new XElement("Dokumentation", entry.Dokumentation),
-            new XElement("Bereich", entry.Bereich)
-        );
+            new XElement("Bereich", entry.Bereich));
     }
 
-    #region Field Mapping Logic - ADAPT AS NEEDED
+    #region Field Mapping Logic
 
     /// <summary>
-    /// Get location code (Ort) - ADAPT AS NEEDED
+    /// Location code (Ort); absences are ABW (Abwesenheit)
     /// </summary>
-    private Location GetOrt(TimeSlot slot)
+    private static Location GetOrt(TimeSlot slot) =>
+        slot.Category is TimeSlotCategory.Urlaub or TimeSlotCategory.Zeitausgleich ? Location.ABW : slot.Location;
+
+    /// <summary>
+    /// Betrieb recognized for a ticket somewhere in the day, so other slots of the same ticket get it too
+    /// </summary>
+    private Dictionary<string, string> ResolveBetriebeByTicket(IReadOnlyList<TimeSlot> timeSlots)
     {
-        // Special handling for absence categories
-        if (slot.Category == TimeSlotCategory.Urlaub ||
-            slot.Category == TimeSlotCategory.Zeitausgleich)
+        var resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var slot in timeSlots.Where(slot => IsTicketWorkCategory(slot.Category)))
         {
-            return Location.ABW; // Abwesenheit (absence)
+            // Cockpit (MIW) is not passed on: it describes the work, not the ticket
+            if (GetRecognizedBetrieb(GetSearchText(slot)) is { } betrieb and not "MIW")
+            {
+                foreach (var ticket in slot.Tickets)
+                    resolved.TryAdd(ticket, betrieb);
+            }
         }
 
-        // Use location from slot, or default
-        return slot.Location;
+        return resolved;
     }
 
-    /// <summary>
-    /// Get company/operation (Betrieb) - DEFAULT LOGIC, ADAPT AS NEEDED
-    /// </summary>
-    private string GetBetrieb(TimeSlot slot)
-    {
-        // TODO: Add your custom logic here
-        // Examples:
-        // - Extract from metadata
-        // - Map based on project/ticket
-        // - Use default value
+    private static bool IsTicketWorkCategory(TimeSlotCategory category) =>
+        category is TimeSlotCategory.RedmineTickets or TimeSlotCategory.TfsWork or TimeSlotCategory.Work or TimeSlotCategory.TicketCreation;
 
-        if (GetOrt(slot) == Location.ABW || slot.Category == TimeSlotCategory.Startup || slot.Category == TimeSlotCategory.Meeting)
-        {
+    private static bool IsMeetingWith(TimeSlot slot, string keyword) =>
+        slot.Category == TimeSlotCategory.Meeting && slot.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Everything known about the work, searched for Betrieb keywords: slot text, Git repository and branch,
+    /// the source details (Redmine/TFS URLs and page titles, e.g. ".../_git/MP2.Gast/...") and the ticket titles
+    /// </summary>
+    private string GetSearchText(TimeSlot slot) =>
+        string.Join(" ", new[] { slot.Text, slot.Repository, slot.Branch }
+            .Concat(slot.Details.Values)
+            .Concat(slot.Tickets.Select(ticket => _ticketTitles?.GetTitle(ticket)))
+            .Where(value => !string.IsNullOrEmpty(value)));
+
+    /// <summary>
+    /// Betrieb from keywords, in priority order: customer (NUHR, BD2), Cockpit (MIW), product (INFT, INFG); null if none
+    /// </summary>
+    private static string? GetRecognizedBetrieb(string text)
+    {
+        bool ContainsAny(params string[] keywords) => keywords.Any(k => text.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+        return NuhrPattern.IsMatch(text) ? "NUHR"
+            : Bd2Pattern.IsMatch(text) ? "BD2"
+            : ContainsAny("cockpit") ? "MIW"
+            : ContainsAny("info.therapy", "infomed.therapy", "MP2.Therapy") ? "INFT"
+            : ContainsAny("info.gast", "infomed.gast", "MP2.Gast") ? "INFG"
+            : null;
+    }
+
+    // Customer names as whole words, so e.g. hashes in URLs ("…3bd2f…") don't match
+    private static readonly Regex NuhrPattern = new(@"(?<![a-z0-9])nuhr(?![a-z0-9])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex Bd2Pattern = new(@"(?<![a-z0-9])bd2(?![a-z0-9])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Company/operation (Betrieb)
+    /// </summary>
+    private string GetBetrieb(TimeSlot slot, IReadOnlyDictionary<string, string> resolvedBetriebeByTicket)
+    {
+        if (GetOrt(slot) == Location.ABW || slot.Category == TimeSlotCategory.Startup)
             return "MP2";
-        }
 
-        if (slot.Category == TimeSlotCategory.RedmineTickets || slot.Category == TimeSlotCategory.TfsWork || slot.Category == TimeSlotCategory.Work)
+        // Ticket management is always booked on the fixed ticket #23755, which belongs to INFG
+        if (slot.Category == TimeSlotCategory.RedmineTickets)
+            return "INFG";
+
+        if (IsTicketWorkCategory(slot.Category))
         {
-            if (string.IsNullOrEmpty(slot.TicketNr))
-                return "MIW";
-            return "INFG"; // TODO Check Text for Betrieb Name
+            return GetRecognizedBetrieb(GetSearchText(slot))
+                ?? slot.Tickets.Select(t => resolvedBetriebeByTicket.GetValueOrDefault(t)).FirstOrDefault(b => b != null)
+                ?? "MIW";
         }
 
-        return "INFG"; // TODO Load Default Company
+        return slot switch
+        {
+            _ when IsMeetingWith(slot, "nuhr") => "NUHR",
+            _ when IsMeetingWith(slot, "bd2") => "BD2",
+            { Category: TimeSlotCategory.Meeting } => "MP2",
+            _ => "MIW"
+        };
     }
 
     /// <summary>
-    /// Get project code (Projekt) - DEFAULT LOGIC, ADAPT AS NEEDED
+    /// Project code (Projekt); several tickets can't be booked on one project
     /// </summary>
-    private string GetProjekt(TimeSlot slot)
+    private static string GetProjekt(TimeSlot slot) => slot switch
     {
-        // TODO: Add your custom logic here
-        // Examples:
-        // - Use ticket number if available
-        // - Map category to project codes
-        // - Extract from metadata
-
-        // Special handling for absence categories
-        if (slot.Category == TimeSlotCategory.Urlaub)
-        {
-            return "04-ABW-Urlaub";
-        }
-
-        if (slot.Category == TimeSlotCategory.Zeitausgleich)
-        {
-            return "04-ABW-Zeitausgleich";
-        }
-
-        if (slot.Category == TimeSlotCategory.Startup)
-        {
-            return "02-ORGA-Divers";
-        }
-
-        if (slot.Category == TimeSlotCategory.Meeting)
-        {
-            return "01-DEV-interneAbstimmungen";
-        }
-
-        if (slot.Category == TimeSlotCategory.RedmineTickets)
-        {
-            return "#23755";
-        }
-
-        // Use ticket number if available, otherwise default
-        if (!string.IsNullOrEmpty(slot.TicketNr))
-        {
-            return slot.TicketNr;
-        }
-        if (slot.Category == TimeSlotCategory.Work)
-        {
-            return "MIMWART";
-        }
-
-        return "02-ORGA-Divers"; // Default project
-    }
+        { Category: TimeSlotCategory.Urlaub } => "04-ABW-Urlaub",
+        { Category: TimeSlotCategory.Zeitausgleich } => "04-ABW-Zeitausgleich",
+        { Category: TimeSlotCategory.Startup } => "02-ORGA-Divers",
+        _ when IsMeetingWith(slot, "nuhr") => "#37004",
+        _ when IsMeetingWith(slot, "bd2") => "#41701",
+        { Category: TimeSlotCategory.Meeting } => "01-DEV-interneAbstimmungen",
+        { Category: TimeSlotCategory.RedmineTickets } => "#23755",
+        { Tickets: [var ticket] } => $"#{ticket}",
+        { Category: TimeSlotCategory.Work } or { Tickets.Count: > 0 } => "MIMWART",
+        _ => "02-ORGA-Divers"
+    };
 
     /// <summary>
-    /// Get documentation text (Dokumentation) - DEFAULT LOGIC, ADAPT AS NEEDED
+    /// Documentation text (Dokumentation), slot text truncated to 100 characters by default
     /// </summary>
-    private string GetDokumentation(TimeSlot slot)
+    private static string GetDokumentation(TimeSlot slot) => slot switch
     {
-        // TODO: Add your custom logic here
-        // Examples:
-        // - Shorten/format the text
-        // - Use category-specific defaults
-        // - Extract from metadata
-
-        // Special handling for absence categories
-        if (slot.Category == TimeSlotCategory.Urlaub)
-        {
-            return "Urlaub";
-        }
-
-        if (slot.Category == TimeSlotCategory.Zeitausgleich)
-        {
-            return "ZA";
-        }
-
-        if (slot.Category == TimeSlotCategory.Startup)
-        {
-            return "";
-        }
-
-        if (!string.IsNullOrEmpty(slot.TicketNr) && slot.Category == TimeSlotCategory.Work)
-        {
-            return "Umsetzung";
-        }
-
-        if (!string.IsNullOrEmpty(slot.TicketNr) && slot.Category == TimeSlotCategory.TfsWork)
-        {
-            return "Review";
-        }
-
-        if (slot.Category == TimeSlotCategory.RedmineTickets)
-        {
-            return !string.IsNullOrEmpty(slot.TicketNr)
-                ? $"Ticketmanagement {slot.TicketNr}"
-                : "Ticketmanagement";
-        }
-
-        // Use slot text, truncate if too long
-        var text = slot.Text ?? "Umsetzung";
-        return text.Length > 100 ? text.Substring(0, 100) : text;
-    }
+        { Category: TimeSlotCategory.Urlaub } => "Urlaub",
+        { Category: TimeSlotCategory.Zeitausgleich } => "ZA",
+        { Category: TimeSlotCategory.Startup } => "",
+        { Category: TimeSlotCategory.Work, Tickets.Count: > 0 } => "Umsetzung",
+        { Category: TimeSlotCategory.TfsWork, Tickets.Count: > 0 } => "Review",
+        { Category: TimeSlotCategory.RedmineTickets, TicketNr: { } tickets } => $"Ticketmanagement {tickets}",
+        { Category: TimeSlotCategory.RedmineTickets } => "Ticketmanagement",
+        _ => slot.Text.Length > 100 ? slot.Text[..100] : slot.Text
+    };
 
     #endregion
 }

@@ -1,3 +1,4 @@
+using FillMyADT.Helper;
 using FillMyADT.Models;
 using System.Text;
 
@@ -25,12 +26,7 @@ public class ClipboardFormatterService
             if (!string.IsNullOrEmpty(evt.Description))
                 sb.AppendLine($"  Description: {evt.Description}");
 
-            if (evt.Metadata != null && evt.Metadata.Any())
-            {
-                sb.AppendLine("  Metadata:");
-                foreach (var meta in evt.Metadata)
-                    sb.AppendLine($"    {meta.Key}: {meta.Value}");
-            }
+            AppendInfo(sb, "  ", TicketParser.Format(evt.Tickets), evt.Repository, evt.Branch, evt.Details);
             sb.AppendLine();
         }
 
@@ -53,23 +49,30 @@ public class ClipboardFormatterService
             sb.Append($"{slot.StartTime:HH:mm} - {slot.EndTime:HH:mm} ({TimeHelper.FormatDuration(slot.Duration)})");
             if (!string.IsNullOrEmpty(slot.TicketNr))
                 sb.Append($" [{slot.TicketNr}]");
-            if (!string.IsNullOrEmpty(slot.Source))
-                sb.Append($" [{slot.Source}]");
+            sb.Append($" [{slot.Source}]");
             sb.AppendLine();
 
             sb.AppendLine($"  {slot.Text}");
 
             sb.AppendLine($"  📍 {slot.Location}");
 
-            if (slot.Metadata != null && slot.Metadata.Any())
-            {
-                foreach (var meta in slot.Metadata)
-                    sb.AppendLine($"  {meta.Key}: {meta.Value}");
-            }
-
+            AppendInfo(sb, "  ", tickets: null, slot.Repository, slot.Branch, slot.Details);
             sb.AppendLine();
         }
 
         return sb.ToString();
+    }
+
+    private static void AppendInfo(StringBuilder sb, string indent, string? tickets, string? repository, string? branch,
+        IReadOnlyDictionary<string, string> details)
+    {
+        if (tickets != null)
+            sb.AppendLine($"{indent}Tickets: {tickets}");
+        if (repository != null)
+            sb.AppendLine($"{indent}Repository: {repository}");
+        if (branch != null)
+            sb.AppendLine($"{indent}Branch: {branch}");
+        foreach (var (key, value) in details)
+            sb.AppendLine($"{indent}{key}: {value}");
     }
 }

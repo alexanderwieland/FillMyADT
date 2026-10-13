@@ -1,7 +1,9 @@
-﻿using FillMyADT.Models;
+using FillMyADT.Models;
 using FillMyADT.Models.Configuration;
 using FillMyADT.Services;
+using FillMyADT.Services.BrowserHistory;
 using FillMyADT.Services.EventSources;
+using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 using System.Windows;
@@ -15,10 +17,6 @@ namespace FillMyADT
     {
         public MainWindow()
         {
-            // Initialize logging first
-            LoggingService.InitializeLogging();
-            Log.Information("Application starting");
-
             try
             {
                 // Build services BEFORE InitializeComponent
@@ -27,6 +25,13 @@ namespace FillMyADT
 
                 // Now initialize the window with services available
                 InitializeComponent();
+
+                // Links to other sites (e.g. Redmine tickets) open in the default browser, not inside the app
+                blazorWebView.UrlLoading += (_, e) =>
+                {
+                    if (e.Url.Host != "0.0.0.1")
+                        e.UrlLoadingStrategy = UrlLoadingStrategy.OpenExternally;
+                };
 
                 Log.Information("Application initialized successfully");
             }
@@ -53,6 +58,7 @@ namespace FillMyADT
                 sp.GetRequiredService<EventSourceRegistry>(), sp.GetRequiredService<ConfigurationService>()));
             serviceCollection.AddSingleton<ClipboardFormatterService>();
             serviceCollection.AddSingleton<AdtXmlExportService>();
+            serviceCollection.AddSingleton<TicketTitleService>();
 
             return serviceCollection.BuildServiceProvider();
         }
@@ -60,7 +66,7 @@ namespace FillMyADT
         protected override void OnClosed(EventArgs e)
         {
             base.OnClosed(e);
-            LoggingService.CloseLogging();
+            Application.Current.Shutdown();
         }
     }
 }

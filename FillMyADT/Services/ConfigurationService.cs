@@ -22,6 +22,7 @@ public class ConfigurationService
     };
 
     private readonly string _configFilePath;
+    private readonly bool _isPersistent = true;
 
     public ConfigurationService()
     {
@@ -30,6 +31,17 @@ public class ConfigurationService
         Directory.CreateDirectory(configDirectory);
         _configFilePath = Path.Combine(configDirectory, "config.json");
         Current = Load();
+    }
+
+    /// <summary>
+    /// Create an in-memory configuration service that never reads or writes the config file
+    /// </summary>
+    public ConfigurationService(AppConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        _configFilePath = string.Empty;
+        _isPersistent = false;
+        Current = Clone(configuration);
     }
 
     /// <summary>
@@ -65,8 +77,11 @@ public class ConfigurationService
         ArgumentNullException.ThrowIfNull(configuration);
 
         var snapshot = Clone(configuration);
-        File.WriteAllText(_configFilePath, JsonSerializer.Serialize(snapshot, JsonOptions));
-        Log.Information("Configuration saved to {Path}", _configFilePath);
+        if (_isPersistent)
+        {
+            File.WriteAllText(_configFilePath, JsonSerializer.Serialize(snapshot, JsonOptions));
+            Log.Information("Configuration saved to {Path}", _configFilePath);
+        }
 
         Current = snapshot;
         Changed?.Invoke(snapshot);
@@ -95,33 +110,4 @@ public class ConfigurationService
 
     private static AppConfiguration Clone(AppConfiguration configuration) =>
         JsonSerializer.Deserialize<AppConfiguration>(JsonSerializer.Serialize(configuration, JsonOptions), JsonOptions)!;
-}
-
-/// <summary>
-/// Root application configuration
-/// </summary>
-public class AppConfiguration
-{
-    /// <summary>
-    /// User initials for event names and the ADT export (e.g., "apw")
-    /// </summary>
-    public string Initials { get; set; } = "apw";
-
-    /// <summary>
-    /// Default work hours for holiday/vacation days (e.g., 6.4 for 6 hours 24 minutes)
-    /// </summary>
-    public double WorkHours { get; set; } = 6.4;
-
-    /// <summary>
-    /// Default location for time slots when not in home office
-    /// </summary>
-    public Location DefaultLocation { get; set; } = Location.WV;
-
-    public WindowsEventSourceConfig Windows { get; set; } = new();
-
-    public GitEventSourceConfig Git { get; set; } = new() { ScanDirectory = @"C:\Work\Sync\Git\" };
-
-    public OutlookEventSourceConfig Outlook { get; set; } = new();
-
-    public EdgeEventSourceConfig Edge { get; set; } = new();
 }

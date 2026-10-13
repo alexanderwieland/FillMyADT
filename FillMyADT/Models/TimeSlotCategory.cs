@@ -53,7 +53,12 @@ public enum TimeSlotCategory
     /// <summary>
     /// Uncategorized or unknown
     /// </summary>
-    Other
+    Other,
+
+    /// <summary>
+    /// Creating and describing a new Redmine ticket
+    /// </summary>
+    TicketCreation
 }
 
 /// <summary>
@@ -70,11 +75,24 @@ public static class TimeSlotCategoryExtensions
         TimeSlotCategory.Work => "category-work",
         TimeSlotCategory.Meeting => "category-meeting",
         TimeSlotCategory.Break => "category-break",
-        TimeSlotCategory.RedmineTickets => "category-redmine",
+        TimeSlotCategory.RedmineTickets or TimeSlotCategory.TicketCreation => "category-redmine",
         TimeSlotCategory.TfsWork => "category-tfs",
         TimeSlotCategory.Homeoffice => "category-homeoffice",
         TimeSlotCategory.Urlaub => "category-holiday",
         _ => "category-default"
+    };
+
+    /// <summary>
+    /// Name of the source a slot of this category comes from (shown as badge)
+    /// </summary>
+    public static string GetSourceName(this TimeSlotCategory category) => category switch
+    {
+        TimeSlotCategory.Startup => "Windows",
+        TimeSlotCategory.Work => "Git",
+        TimeSlotCategory.Meeting or TimeSlotCategory.Homeoffice or TimeSlotCategory.Urlaub or TimeSlotCategory.Zeitausgleich => "Outlook",
+        TimeSlotCategory.Break => "System",
+        TimeSlotCategory.RedmineTickets or TimeSlotCategory.TfsWork or TimeSlotCategory.TicketCreation => "Edge Browser",
+        _ => "Unknown"
     };
 
     public static TimeSlotCategory ParseEventType(EventType eventType) => eventType switch
@@ -83,6 +101,7 @@ public static class TimeSlotCategoryExtensions
         EventType.Shutdown or EventType.BranchSwitch or EventType.Commit => TimeSlotCategory.Work,
         EventType.CalendarMeetingStart or EventType.CalendarMeetingEnd => TimeSlotCategory.Meeting,
         EventType.TicketStart or EventType.TicketEnd => TimeSlotCategory.RedmineTickets,
+        EventType.TicketCreationStart or EventType.TicketCreationEnd => TimeSlotCategory.TicketCreation,
         EventType.LunchBreakStart or EventType.LunchBreakEnd => TimeSlotCategory.Break,
         EventType.SpecialWholeDayHoliday => TimeSlotCategory.Urlaub,
         EventType.SpecialWholeDayZeitausgleich => TimeSlotCategory.Zeitausgleich,

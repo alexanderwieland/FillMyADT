@@ -1,22 +1,11 @@
-@if (IsLoading)
-{
-    <div class="loading-container">
-        <div class="spinner"></div>
-        <p>Loading export preview...</p>
-    </div>
-}
-else if (ExportEntries == null || !ExportEntries.Any())
-{
-    <div class="no-events">
-        <p>No entries to export for the selected date.</p>
+<ListState IsLoading="IsLoading" IsEmpty="ExportEntries.Count == 0" What="export preview" EmptyText="No entries to export for the selected date.">
+    <EmptyContent>
         @if (ExcludedCount > 0)
         {
             <p class="excluded-note">ℹ️ @ExcludedCount time slot(s) excluded (breaks are not exported)</p>
         }
-    </div>
-}
-else
-{
+    </EmptyContent>
+    <ChildContent>
     <div class="export-preview">
         <h3>ADT Export Preview (@ExportEntries.Count entries, @TimeHelper.FormatDuration(TimeSpan.FromHours(ExportEntries.Sum(e => e.Dauer))) total)</h3>
         @if (ExcludedCount > 0)
@@ -48,7 +37,7 @@ else
                             ▼
                         </button>
                     </div>
-                    <span class="time">@entry.Beginn - @entry.Ende (@entry.FormattedDauer)</span>
+                    <span class="time">@entry.Beginn.ToString("HH:mm") - @entry.Ende.ToString("HH:mm") (@entry.FormattedDauer)</span>
                     <span class="divider">|</span>
                     <span class="bereich">@entry.Bereich</span>
                     <span class="divider">|</span>
@@ -56,18 +45,28 @@ else
                     <span class="divider">|</span>
                     <span class="betrieb">@entry.Betrieb</span>
                     <span class="divider">|</span>
-                    <span class="projekt">@entry.Projekt</span>
+                    <span class="projekt">
+                        @if (entry.ProjektTickets.Count > 0)
+                        {
+                            <TicketLinks Tickets="@entry.ProjektTickets" />
+                        }
+                        else
+                        {
+                            @entry.Projekt
+                        }
+                    </span>
                     <span class="divider">|</span>
                     <span class="doku">@(string.IsNullOrEmpty(entry.Dokumentation) ? "(empty)" : entry.Dokumentation)</span>
                 </div>
             }
         </div>
     </div>
-}
+    </ChildContent>
+</ListState>
 
 @code {
     [Parameter]
-    public IReadOnlyList<AdtExportEntry>? ExportEntries { get; set; }
+    public IReadOnlyList<AdtExportEntry> ExportEntries { get; set; } = [];
 
     [Parameter]
     public bool IsLoading { get; set; }
